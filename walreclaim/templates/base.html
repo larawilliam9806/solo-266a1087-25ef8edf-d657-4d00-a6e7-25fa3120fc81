@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}采样库 WAL 回收台{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a class="brand" href="{{ url_for('index') }}">
+      <span class="brand-mark">WAL</span>
+      <span>采样库回收台</span>
+    </a>
+    <nav>
+      <a href="{{ url_for('index') }}">台账</a>
+      <a href="{{ url_for('maintenance') }}">WAL 维护</a>
+      <a href="{{ url_for('healthz') }}">健康检查</a>
+    </nav>
+    <div class="wal-pill" title="数据库 / WAL / 共享内存">
+      WAL {{ (wal_state.wal_bytes / 1024) | round(1) }} KiB
+      <span class="dot {{ 'hot' if wal_state.wal_bytes > 1024 * 1024 else '' }}"></span>
+    </div>
+  </div>
+</header>
+
+<div class="wrap">
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+      <div class="flashes">
+      {% for category, message in messages %}
+        <div class="flash flash-{{ category }}">{{ message }}</div>
+      {% endfor %}
+      </div>
+    {% endif %}
+  {% endwith %}
+
+  {% block content %}{% endblock %}
+</div>
+
+<footer class="wrap footer">
+  <span>WAL {{ wal_state.wal_bytes }} B</span>
+  <span>主库 {{ wal_state.db_bytes }} B</span>
+  <span>SHM {{ wal_state.shm_bytes }} B</span>
+  <span>固定读事务 {{ open_pins }} 个</span>
+  <span class="muted">SQLite WAL · 本地值班工具</span>
+</footer>
+</body>
+</html>

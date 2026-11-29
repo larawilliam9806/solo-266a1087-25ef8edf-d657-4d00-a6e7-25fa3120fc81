@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}WAL 维护 · 采样库回收台{% endblock %}
+{% block content %}
+
+<section class="metrics">
+  <div class="metric">
+    <span class="metric-label">WAL 文件</span>
+    <strong>{{ (wal_state.wal_bytes / 1024) | round(1) }} KiB</strong>
+    <span class="metric-hint">{{ wal_state.wal_bytes }} 字节</span>
+  </div>
+  <div class="metric">
+    <span class="metric-label">固定读事务</span>
+    <strong>{{ open_pins }}</strong>
+    <span class="metric-hint">必须先迁出或关闭才能截断</span>
+  </div>
+  <div class="metric">
+    <span class="metric-label">主库文件</span>
+    <strong>{{ (wal_state.db_bytes / 1024) | round(1) }} KiB</strong>
+    <span class="metric-hint">WAL 截断后数据已并入</span>
+  </div>
+</section>
+
+{% if checkpoint_state %}
+  {% if checkpoint_state.truncated %}
+  <div class="flash flash-success">
+    WAL 截断成功，文件为 0 字节，采样库空间已释放。
+  </div>
+  {% elif checkpoint_state.busy %}
+  <div class="flash flash-warning">
+    WAL 截断受阻：仍有 {{ checkpoint_state.open_pins }} 个其他读事务固定着 WAL 帧
+    （{{ checkpoint_state.wal_bytes }} 字节）。关闭或迁出这些报表后可以重试截断。
+    <form method="post" action="{{ url_for('checkpoint') }}" class="inline-form">
+      <input type="hidden" name="next" value="{{ url_for('maintenance') }}">
+      <button class="button small" type="submit">重试截断</button>
+    </form>
+  </div>
+  {% endif %}
+{% endif %}
+
+<section class="card">
+  <h2>截断 WAL</h2>
+  <p class="hint">
+    执行 <code>PRAGMA wal_checkpoint(TRUNCATE)</code>。存在其他读事务时不会被阻塞，
+    但会返回 busy，WAL 保持原大小；此时可关闭或迁出那些报表后重试。
+  </p>
+  <form method="post" action="{{ url_for('checkpoint') }}" class="toolbar">
+    <input type="hidden" name="next" value="{{ url_for('maintenance') }}">
+    <button class="button primary" type="submit">尝试截断 WAL</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>固定着 WAL 的报表</h2>
+  {% if live_pins %}
+  <table class="table compact">
+    <thead><tr><th>报表</th><th>行数</th><th>打开时间</th><th>状态</th><th></th></tr></thead>
+    <tbody>
+    {% for s in live_pins %}
+      <tr>
+        <td><a href="{{ url_for('report', token=s.token) }}">{{ s.title }}</a></td>
+        <td>{{ s.total_rows }}</td>
+        <td>{{ s.opened_at }}</td>
+        <td>
+          {% if s.migrated %}<span class="badge ok">已迁出</span>
+          {% elif s.in_tx %}<span class="badge warn">固定读事务</span>
+          {% else %}<span class="badge">已关闭</span>{% endif %}
+        </td>
+        <td class="actions">
+          {% if s.in_tx %}
+          <form method="post" action="{{ url_for('migrate', token=s.token) }}" class="inline-form">
+            <button class="button small" type="submit">迁出</button>
+          </form>
+          <form method="post" action="{{ url_for('close_report', token=s.token) }}" class="inline-form">
+            <button class="button small ghost" type="submit">释放</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">没有固定的读事务，WAL 可以截断。</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>压测 WAL 增长</h2>
+  <p class="hint">
+    本应用关闭了自动检查点，写入会累积在 WAL 中。生成若干条读数即可观察 WAL 增长，
+    然后打开报表、迁出、再截断。
+  </p>
+  <form method="post" action="{{ url_for('grow_wal') }}" class="row inline">
+    <label>新增读数
+      <input type="number" name="count" min="1" max="2000" value="100">
+    </label>
+    <button class="button" type="submit">写入并增大 WAL</button>
+  </form>
+</section>
+{% endblock %}

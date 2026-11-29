@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}补正读数 #{{ reading.id }} · 采样库回收台{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>补正读数 #{{ reading.id }}</h1>
+  <p class="hint">
+    {{ reading.code }} · {{ reading.name }} · 原记录于 {{ reading.taken_at }}
+    {% if reading.corrected_at %}（上次补正 {{ reading.corrected_at }}）{% endif %}
+  </p>
+  <form method="post" action="{{ url_for('correct_submit', reading_id=reading.id) }}" class="stack">
+    <div class="row">
+      <label>读数
+        <input type="number" step="any" name="value" value="{{ reading.value }}" required>
+      </label>
+      <label>单位
+        <input type="text" name="unit" maxlength="16" value="{{ reading.unit }}">
+      </label>
+    </div>
+    <label>时间（UTC）
+      <input type="datetime-local" name="taken_at" value="{{ reading.taken_at[:16] }}">
+    </label>
+    <label>备注
+      <input type="text" name="note" maxlength="500" value="{{ reading.note }}">
+    </label>
+    <div class="toolbar">
+      <button class="button primary" type="submit">保存补正</button>
+      <a class="button ghost" href="{{ url_for('index') }}#recent">取消</a>
+    </div>
+    <p class="hint">补正写入独立短事务，已打开的报表仍然显示打开时的旧值。</p>
+  </form>
+</section>
+{% endblock %}

@@ -1,0 +1,8 @@
+.git
+__pycache__/
+*.pyc
+.venv/
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

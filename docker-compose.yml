@@ -1,0 +1,23 @@
+services:
+  walreclaim:
+    build: .
+    image: walreclaim:local
+    container_name: walreclaim
+    ports:
+      - "${WALRECLAIM_PUBLISH_PORT:-8080}:8080"
+    environment:
+      # Demo tuning: batching slows the copy down slightly so the in-progress
+      # state and interleaved paging are easy to see locally.  Set to 0 for
+      # fastest migration.
+      WALRECLAIM_BATCH_SIZE: "${WALRECLAIM_BATCH_SIZE:-200}"
+      WALRECLAIM_BATCH_DELAY: "${WALRECLAIM_BATCH_DELAY:-0.15}"
+      # Set to 1 to drill the "migration failed, report keeps its original
+      # read transaction" path.
+      WALRECLAIM_SIMULATE_EXPORT_FAILURE: "${WALRECLAIM_SIMULATE_EXPORT_FAILURE:-0}"
+      WALRECLAIM_SEED_DEMO: "${WALRECLAIM_SEED_DEMO:-1}"
+    volumes:
+      - wal-data:/data
+    restart: unless-stopped
+
+volumes:
+  wal-data:

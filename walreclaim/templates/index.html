@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% block title %}台账 · 采样库回收台{% endblock %}
+{% block content %}
+
+<section class="metrics">
+  <div class="metric">
+    <span class="metric-label">WAL 当前大小</span>
+    <strong>{{ (wal_state.wal_bytes / 1024) | round(1) }} KiB</strong>
+    <span class="metric-hint">{{ wal_state.wal_bytes }} 字节</span>
+  </div>
+  <div class="metric">
+    <span class="metric-label">固定读事务</span>
+    <strong>{{ open_pins }}</strong>
+    <span class="metric-hint">报表打开期间会占住 WAL</span>
+  </div>
+  <div class="metric">
+    <span class="metric-label">已迁出快照</span>
+    <strong>{{ snapshots | length }}</strong>
+    <span class="metric-hint">最近 10 份</span>
+  </div>
+  <div class="metric metric-action">
+    <a class="button primary" href="{{ url_for('maintenance') }}">打开 WAL 维护</a>
+    <span class="metric-hint">截断、压测、查看固定事务</span>
+  </div>
+</section>
+
+{% if snapshots %}
+<section class="card">
+  <h2>已迁出的读快照</h2>
+  <p class="hint">快照是独立 SQLite 文件，报表链接迁出后从这里继续翻页。</p>
+  <table class="table compact">
+    <thead><tr><th>文件</th><th>大小</th><th>迁出时间</th><th></th></tr></thead>
+    <tbody>
+    {% for snap in snapshots %}
+      <tr>
+        <td><code>{{ snap.name }}</code></td>
+        <td>{{ (snap.bytes / 1024) | round(1) }} KiB</td>
+        <td>{{ snap.mtime }}</td>
+        <td>
+          {% if snap.downloadable %}
+          <a class="button small" href="{{ url_for('download_snapshot', token=snap.token) }}">下载</a>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+<div class="grid two">
+  <section class="card" id="entry">
+    <h2>录入设备读数</h2>
+    <form method="post" action="{{ url_for('add_reading') }}" class="stack">
+      <label>设备
+        <select name="equipment_id" required>
+          {% for e in equipment %}
+          <option value="{{ e.id }}">{{ e.code }} · {{ e.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <div class="row">
+        <label>读数
+          <input type="number" step="any" name="value" required placeholder="例如 23.4">
+        </label>
+        <label>单位
+          <input type="text" name="unit" maxlength="16" placeholder="bar / °C">
+        </label>
+      </div>
+      <div class="row">
+        <label>时间（UTC）
+          <input type="datetime-local" name="taken_at" value="{{ now_local[:16] }}" required>
+        </label>
+        <label>记录人
+          <input type="text" name="recorded_by" maxlength="80" placeholder="工号 / 姓名">
+        </label>
+      </div>
+      <label>备注
+        <input type="text" name="note" maxlength="500" placeholder="可选">
+      </label>
+      <button class="button primary" type="submit">提交读数</button>
+      <p class="hint">提交使用独立的短事务，不受已打开报表的读事务影响。</p>
+    </form>
+  </section>
+
+  <section class="card" id="reports">
+    <h2>打开分页报表</h2>
+    <p class="hint">
+      打开报表会固定一个读事务，使 SQLite 无法截断它之后的 WAL。
+      把报表迁出后，原读事务即释放，而链接仍显示打开时的数据。
+    </p>
+    <form method="post" action="{{ url_for('open_report') }}" class="row inline">
+      <label class="grow">报表范围
+        <select name="scope">
+          <option value="all">全部读数</option>
+          {% for e in equipment %}
+          <option value="eq:{{ e.id }}">{{ e.code }} · {{ e.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button class="button primary" type="submit">打开报表</button>
+    </form>
+
+    <h3>当前打开的报表</h3>
+    {% if live_pins %}
+    <table class="table compact">
+      <thead><tr><th>报表</th><th>行数</th><th>打开时间</th><th>状态</th><th></th></tr></thead>
+      <tbody>
+      {% for s in live_pins %}
+        <tr>
+          <td><a href="{{ url_for('report', token=s.token) }}">{{ s.title }}</a></td>
+          <td>{{ s.total_rows }}</td>
+          <td>{{ s.opened_at }}</td>
+          <td>
+            {% if s.migrated %}
+              <span class="badge ok">已迁出</span>
+            {% elif s.in_tx %}
+              <span class="badge warn">固定读事务</span>
+            {% else %}
+              <span class="badge">已关闭</span>
+            {% endif %}
+          </td>
+          <td class="actions">
+            <a class="button small" href="{{ url_for('report', token=s.token) }}">打开</a>
+            {% if s.in_tx %}
+            <form method="post" action="{{ url_for('migrate', token=s.token) }}" class="inline-form">
+              <button class="button small" type="submit">迁出</button>
+            </form>
+            <form method="post" action="{{ url_for('close_report', token=s.token) }}" class="inline-form">
+              <button class="button small ghost" type="submit">释放</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="empty">当前没有打开的报表，WAL 可随时截断。</p>
+    {% endif %}
+  </section>
+</div>
+
+<section class="card" id="recent">
+  <h2>最近读数</h2>
+  <p class="hint">含补正入口；补正同样走独立短事务。</p>
+  <table class="table">
+    <thead>
+      <tr><th>#</th><th>时间（UTC）</th><th>设备</th><th>读数</th><th>备注</th><th>记录人</th><th>状态</th><th></th></tr>
+    </thead>
+    <tbody>
+    {% for r in recent %}
+      <tr>
+        <td>{{ r.id }}</td>
+        <td>{{ r.taken_at }}</td>
+        <td>{{ r.code }} · {{ r.name }}</td>
+        <td class="num">{{ '%g' % r.value }} {{ r.unit }}</td>
+        <td>{{ r.note or '—' }}</td>
+        <td>{{ r.recorded_by or '—' }}</td>
+        <td>{% if r.corrected_at %}<span class="badge ok">已补正</span>{% else %}<span class="badge">原始</span>{% endif %}</td>
+        <td><a class="button small" href="{{ url_for('correct_form', reading_id=r.id) }}">补正</a></td>
+      </tr>
+    {% else %}
+      <tr><td colspan="8" class="empty">暂无读数，请先录入。</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

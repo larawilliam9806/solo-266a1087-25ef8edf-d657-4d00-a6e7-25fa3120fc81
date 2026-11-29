@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · 采样库回收台{% endblock %}
+{% block content %}
+
+{% if checkpoint %}
+  {% if checkpoint.truncated %}
+  <div class="flash flash-success">
+    WAL 截断成功：迁出后已无固定读事务，WAL 文件现为 0 字节。
+  </div>
+  {% elif checkpoint.busy %}
+  <div class="flash flash-warning">
+    快照已迁出，但 WAL 截断受阻：仍有其他读事务固定着 WAL 帧。
+    关闭其他报表后可以重试截断。
+    <form method="post" action="{{ url_for('checkpoint') }}" class="inline-form">
+      <input type="hidden" name="next" value="{{ url_for('report', token=session.token) }}">
+      <button class="button small" type="submit">重试截断</button>
+    </form>
+  </div>
+  {% endif %}
+{% endif %}
+
+<section class="card report-head">
+  <div>
+    <h1>{{ title }}</h1>
+    <p class="hint">
+      报表打开于 {{ session.opened_at }} · 共 {{ page.total_rows }} 行 ·
+      每页 {{ page_size }} 行
+    </p>
+  </div>
+  <div class="report-state">
+    {% if session.migrated %}
+      <span class="badge ok">读快照已迁出</span>
+      <p class="hint">原读事务已释放；本页及后续翻页读取迁出的快照文件。</p>
+    {% else %}
+      <span class="badge warn">固定读事务占住 WAL</span>
+      <p class="hint">迁出后即可释放该事务，链接仍显示打开时的数据。</p>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card">
+  {% if not session.migrated %}
+  <div class="toolbar">
+    <form method="post" action="{{ url_for('migrate', token=session.token) }}" class="inline-form">
+      <button class="button primary" type="submit">迁出读快照</button>
+    </form>
+    <form method="post" action="{{ url_for('close_report', token=session.token) }}" class="inline-form">
+      <button class="button ghost" type="submit">关闭报表并释放事务</button>
+    </form>
+    <span class="hint">迁出会把当前读快照写入独立 SQLite 文件并校验行数，成功后释放原读事务。</span>
+  </div>
+  {% else %}
+  <div class="toolbar">
+    <a class="button" href="{{ url_for('download_snapshot', token=session.token) }}">下载快照 .sqlite</a>
+    <code class="path">{{ session.snapshot_path }}</code>
+  </div>
+  {% endif %}
+
+  <table class="table">
+    <thead>
+      <tr><th>#</th><th>时间（UTC）</th><th>设备</th><th>读数</th><th>备注</th><th>记录人</th><th>状态</th><th></th></tr>
+    </thead>
+    <tbody>
+    {% for r in page.rows %}
+      <tr>
+        <td>{{ r.id }}</td>
+        <td>{{ r.taken_at }}</td>
+        <td>{{ r.code }} · {{ r.name }}</td>
+        <td class="num">{{ '%g' % r.value }} {{ r.unit }}</td>
+        <td>{{ r.note or '—' }}</td>
+        <td>{{ r.recorded_by or '—' }}</td>
+        <td>{% if r.corrected_at %}<span class="badge ok">已补正</span>{% else %}<span class="badge">原始</span>{% endif %}</td>
+        <td><a class="button small" href="{{ url_for('correct_form', reading_id=r.id) }}">补正</a></td>
+      </tr>
+    {% else %}
+      <tr><td colspan="8" class="empty">该快照没有数据。</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <nav class="pager">
+    {% if page.has_prev %}
+      <a class="button small" href="{{ url_for('report', token=session.token, page=page.page - 1) }}">← 上一页</a>
+    {% else %}
+      <span class="button small disabled">← 上一页</span>
+    {% endif %}
+    <span>第 {{ page.page }} / {{ page.pages }} 页</span>
+    {% if page.has_next %}
+      <a class="button small" href="{{ url_for('report', token=session.token, page=page.page + 1) }}">下一页 →</a>
+    {% else %}
+      <span class="button small disabled">下一页 →</span>
+    {% endif %}
+    <form method="get" action="{{ url_for('report', token=session.token) }}" class="inline-form">
+      <input type="number" name="page" min="1" max="{{ page.pages }}" value="{{ page.page }}" class="page-jump">
+      <button class="button small" type="submit">跳转</button>
+    </form>
+  </nav>
+</section>
+
+<p><a href="{{ url_for('index') }}">← 返回台账</a></p>
+{% endblock %}
