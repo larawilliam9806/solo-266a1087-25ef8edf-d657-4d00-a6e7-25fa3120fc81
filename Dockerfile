@@ -4,6 +4,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     WALRECLAIM_DB=/data/walreclaim.sqlite \
     WALRECLAIM_EXPORTS=/data/exports \
+    WALRECLAIM_DRILLS=/data/drills \
     WALRECLAIM_HOST=0.0.0.0 \
     WALRECLAIM_PORT=8080
 
@@ -15,7 +16,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY walreclaim ./walreclaim
 
 RUN useradd --create-home --uid 10001 app \
-    && mkdir -p /data/exports \
+    && mkdir -p /data/exports /data/drills \
     && chown -R app:app /data /app
 USER app
 

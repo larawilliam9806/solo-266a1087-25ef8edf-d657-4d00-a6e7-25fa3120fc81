@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}恢复演练 · 采样库回收台{% endblock %}
+{% block content %}
+
+<section class="card">
+  <h1>恢复演练</h1>
+  <p class="hint">
+    上传停机后原样取回的 <strong>主库</strong> 与 <strong>同一轮的 WAL</strong>。
+    本页只在隔离副本上回放，不接触值班台正在使用的采样库；上传后按帧号列出
+    可恢复的提交点，每次只回放到所选位置。
+  </p>
+  <p class="hint">
+    前提：这一轮 WAL 尚未写回主库。若停机前已做过检查点，主库可能已经包含
+    WAL 的内容，请重新从停机现场取一份配对文件。主库页大小必须与 WAL 头一致；
+    WAL 头无效时不会建立演练。
+  </p>
+  <form method="post" action="{{ url_for('drill_upload') }}"
+        enctype="multipart/form-data" class="stack">
+    <div class="row">
+      <label>主库文件（*.sqlite）
+        <input type="file" name="main_db" accept=".sqlite,.db,application/vnd.sqlite3" required>
+      </label>
+      <label>WAL 文件（*.sqlite-wal）
+        <input type="file" name="wal_file" accept=".wal" required>
+      </label>
+    </div>
+    <div class="toolbar">
+      <button class="button primary" type="submit">上传并扫描提交点</button>
+      <a class="button ghost" href="{{ url_for('maintenance') }}">返回 WAL 维护</a>
+    </div>
+  </form>
+</section>
+
+<section class="card">
+  <h2>最近的演练</h2>
+  {% if drills %}
+  <table class="table compact">
+    <thead><tr><th>演练编号</th><th>上传时间</th><th>WAL 大小</th><th>提交点</th><th>扫描结果</th><th></th></tr></thead>
+    <tbody>
+    {% for d in drills %}
+      <tr>
+        <td><code>{{ d.id[:10] }}…</code></td>
+        <td>{{ d.created_at }}</td>
+        <td>{{ d.wal_bytes }} B</td>
+        <td>{{ d.commit_count }}</td>
+        <td>
+          {% if d.stop_reason %}<span class="badge warn">扫描中止</span>
+          {% elif not d.commit_count %}<span class="badge">无提交点</span>
+          {% else %}<span class="badge ok">完整</span>{% endif %}
+        </td>
+        <td><a class="button small" href="{{ url_for('drill_detail', drill_id=d.id) }}">查看</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">还没有上传过演练文件。</p>
+  {% endif %}
+</section>
+{% endblock %}

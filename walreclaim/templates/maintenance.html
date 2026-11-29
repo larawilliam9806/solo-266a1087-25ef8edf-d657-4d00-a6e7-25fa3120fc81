@@ -85,6 +85,36 @@
 </section>
 
 <section class="card">
+  <h2>恢复演练</h2>
+  <p class="hint">
+    停机后取回的主库与同一轮 WAL 可以在隔离副本上回放，按帧号选择提交点，
+    预览设备读数并下载脱离 WAL 也能打开的恢复库。值班台的录入与补正照常进行。
+  </p>
+  {% if drills %}
+  <table class="table compact">
+    <thead><tr><th>演练编号</th><th>上传时间</th><th>提交点</th><th>扫描结果</th><th></th></tr></thead>
+    <tbody>
+    {% for d in drills %}
+      <tr>
+        <td><code>{{ d.id[:10] }}…</code></td>
+        <td>{{ d.created_at }}</td>
+        <td>{{ d.commit_count }}</td>
+        <td>
+          {% if d.stop_reason %}<span class="badge warn">扫描中止</span>
+          {% else %}<span class="badge ok">完整</span>{% endif %}
+        </td>
+        <td><a class="button small" href="{{ url_for('drill_detail', drill_id=d.id) }}">查看</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  <div class="toolbar" style="margin-top:12px">
+    <a class="button primary" href="{{ url_for('drill_index') }}">上传停机文件做恢复演练</a>
+  </div>
+</section>
+
+<section class="card">
   <h2>压测 WAL 增长</h2>
   <p class="hint">
     本应用关闭了自动检查点，写入会累积在 WAL 中。生成若干条读数即可观察 WAL 增长，

@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block title %}演练 {{ drill_id[:8] }} · 采样库回收台{% endblock %}
+{% block content %}
+
+<section class="card">
+  <div class="report-head">
+    <div>
+      <h1>恢复演练 <code>{{ drill_id[:12] }}…</code></h1>
+      <p class="hint">
+        上传于 {{ drill.meta.created_at }}
+        {%- if drill.meta.main_bytes is defined %} · 主库 {{ drill.meta.main_bytes }} B
+        · WAL {{ drill.meta.wal_bytes }} B · 页大小 {{ drill.meta.page_size }} B
+        · WAL magic {{ drill.meta.wal_magic }}{% endif %}
+      </p>
+    </div>
+    <div class="report-state">
+      <span class="badge">已上传 {{ drill.meta.total_frames }} 帧</span>
+      <span class="badge ok">{{ commits | length }} 个提交点</span>
+      {% if drill.meta.stop_reason %}<span class="badge warn">扫描中止</span>{% endif %}
+    </div>
+  </div>
+  <p class="hint">
+    隔离副本：<code>drills/{{ drill_id }}/</code>。页面预览直接读取所选提交点
+    生成的恢复库，与下载文件是同一份内容。
+  </p>
+</section>
+
+{% if error %}
+<div class="flash flash-error">{{ error }}</div>
+{% endif %}
+
+{% if outcome %}
+<div class="flash flash-success">
+  已回放到帧 {{ outcome.frame }}（提交后 {{ outcome.db_pages }} 页，
+  {{ outcome.bytes }} 字节，sha256 <code>{{ outcome.sha256[:16] }}…</code>）。
+  预览与下载均来自本次恢复库。
+</div>
+{% endif %}
+
+<section class="card">
+  <h2>按帧号选择提交点</h2>
+  <p class="hint">
+    只列出连续有效帧中的完整提交。每一帧都会用同一份上传重新回放；
+    选择新位置会替换上一份恢复库。
+  </p>
+  {% if commits %}
+  <form method="get" action="{{ url_for('drill_detail', drill_id=drill_id) }}" class="row inline">
+    <label>手动指定提交帧
+      <input type="number" name="frame" min="1" value="{{ selected_frame }}" required>
+    </label>
+    <button class="button" type="submit">回放到此帧</button>
+  </form>
+  <table class="table compact">
+    <thead><tr><th>提交帧</th><th>提交后页数</th><th>数据库大小</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for c in commits %}
+      <tr>
+        <td class="num">{{ c.frame }}</td>
+        <td class="num">{{ c.db_pages }}</td>
+        <td class="num">{{ (c.bytes / 1024) | round(1) }} KiB</td>
+        <td class="actions">
+          <a class="button small{% if outcome and outcome.frame == c.frame %} primary{% endif %}"
+             href="{{ url_for('drill_detail', drill_id=drill_id, frame=c.frame) }}">回放到此</a>
+          {% if outcome and outcome.frame == c.frame %}
+          <a class="button small" href="{{ url_for('drill_download', drill_id=drill_id, frame=c.frame) }}">下载 .sqlite</a>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">没有可恢复的完整提交点。</p>
+  {% endif %}
+
+  {% if drill.meta.stop_message %}
+  <div class="flash flash-warning" style="margin-top:12px">
+    {{ drill.meta.stop_message }}
+  </div>
+  {% endif %}
+</section>
+
+{% if outcome %}
+<section class="card">
+  <h2>设备读数预览（帧 {{ outcome.frame }}）</h2>
+  <p class="hint">
+    从恢复库读取：{{ outcome.preview.readings }} 条读数、{{ outcome.preview.equipment }} 台设备；
+    下表按时间倒序显示最近 {{ outcome.preview.limit }} 条。
+  </p>
+  <table class="table">
+    <thead>
+      <tr><th>#</th><th>时间（UTC）</th><th>设备</th><th>读数</th><th>备注</th><th>记录人</th><th>状态</th></tr>
+    </thead>
+    <tbody>
+    {% for r in outcome.preview.rows %}
+      <tr>
+        <td>{{ r.id }}</td>
+        <td>{{ r.taken_at }}</td>
+        <td>{{ r.code }} · {{ r.name }}</td>
+        <td class="num">{{ '%g' % r.value }} {{ r.unit }}</td>
+        <td>{{ r.note or '—' }}</td>
+        <td>{{ r.recorded_by or '—' }}</td>
+        <td>{% if r.corrected_at %}<span class="badge ok">已补正</span>{% else %}<span class="badge">原始</span>{% endif %}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7" class="empty">恢复库中没有读数。</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <div class="toolbar" style="margin-top:12px">
+    <a class="button primary" href="{{ url_for('drill_download', drill_id=drill_id, frame=outcome.frame) }}">下载恢复库 .sqlite</a>
+    <span class="hint">下载文件已切成回滚日志模式，脱离 WAL 也能直接打开。</span>
+  </div>
+</section>
+{% endif %}
+
+<p>
+  <a href="{{ url_for('drill_index') }}">← 恢复演练首页</a> ·
+  <a href="{{ url_for('maintenance') }}">WAL 维护</a>
+</p>
+{% endblock %}

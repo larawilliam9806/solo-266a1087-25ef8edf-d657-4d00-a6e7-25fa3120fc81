@@ -28,6 +28,7 @@ from .db import (
     utcnow,
     utcnow_from_epoch,
 )
+from .recovery import DrillError, DrillStore, upload_bytes
 
 
 def _env_flag(name: str, default: bool = False) -> bool:
@@ -60,7 +61,7 @@ def _parse_int(raw: str, label: str) -> int:
         raise ValueError(f"{label}必须是整数") from None
 
 
-def create_app(store: Store | None = None) -> Flask:
+def create_app(store: Store | None = None, drills: DrillStore | None = None) -> Flask:
     if store is None:
         db_path = os.environ.get("WALRECLAIM_DB", "/data/walreclaim.sqlite")
         export_dir = os.environ.get("WALRECLAIM_EXPORTS") or str(
@@ -73,6 +74,11 @@ def create_app(store: Store | None = None) -> Flask:
             batch_delay=float(os.environ.get("WALRECLAIM_BATCH_DELAY", "0")),
             simulate_export_failure=_env_flag("WALRECLAIM_SIMULATE_EXPORT_FAILURE"),
         )
+    if drills is None:
+        drill_dir = os.environ.get("WALRECLAIM_DRILLS") or str(
+            store.db_path.parent / "drills"
+        )
+        drills = DrillStore(drill_dir)
 
     store.initialise()
     if _env_flag("WALRECLAIM_SEED_DEMO", default=True):
@@ -83,7 +89,8 @@ def create_app(store: Store | None = None) -> Flask:
         "WALRECLAIM_SECRET", "walreclaim-dev-secret"
     )
     app.config["STORE"] = store
-    app.config["MAX_CONTENT_LENGTH"] = 1 << 20
+    app.config["DRILLS"] = drills
+    app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024 * 1024
     app.config["WALRECLAIM_BATCH_DELAY"] = store.batch_delay
     app.config["WALRECLAIM_SIMULATE_EXPORT_FAILURE"] = store.simulate_export_failure
 
@@ -361,7 +368,9 @@ def create_app(store: Store | None = None) -> Flask:
                 "wal_bytes": store.wal_state()["wal_bytes"],
             }
         return render_template(
-            "maintenance.html", checkpoint_state=checkpoint_state
+            "maintenance.html",
+            checkpoint_state=checkpoint_state,
+            drills=drills.list(limit=5),
         )
 
     @app.post("/maintenance/checkpoint")
@@ -440,6 +449,95 @@ def create_app(store: Store | None = None) -> Flask:
     @app.get("/healthz")
     def healthz():
         return {"ok": True, "wal_bytes": store.wal_state()["wal_bytes"]}
+
+    # -- recovery drill ----------------------------------------------------
+
+    @app.get("/maintenance/drill")
+    def drill_index():
+        return render_template("drill_index.html", drills=drills.list())
+
+    @app.post("/maintenance/drill")
+    def drill_upload():
+        try:
+            main = upload_bytes(request.files.get("main_db"), "主库文件")
+            wal = upload_bytes(request.files.get("wal_file"), "WAL 文件")
+            drill = drills.create(main, wal)
+        except DrillError as exc:
+            flash(f"演练上传失败：{exc}", "error")
+            return redirect(url_for("drill_index"))
+        return redirect(url_for("drill_detail", drill_id=drill.id))
+
+    @app.get("/maintenance/drill/<drill_id>")
+    def drill_detail(drill_id: str):
+        frame_raw = (request.args.get("frame") or "").strip()
+        outcome = None
+        error = None
+        try:
+            drill = drills.get(drill_id)
+        except DrillError as exc:
+            return (
+                render_template(
+                    "drill_gone.html", drill_id=drill_id, error=str(exc)
+                ),
+                404,
+            )
+
+        if frame_raw:
+            try:
+                frame = _parse_int(frame_raw, "帧号")
+            except ValueError as exc:
+                error = str(exc)
+            else:
+                try:
+                    outcome = drills.recover(drill_id, frame)
+                except DrillError as exc:
+                    error = str(exc)
+                drill = drills.get(drill_id)
+        return (
+            render_template(
+                "drill.html",
+                drill=drill,
+                drill_id=drill_id,
+                commits=drill.meta.get("commits") or [],
+                outcome=outcome,
+                error=error,
+                selected_frame=frame_raw,
+            ),
+            400 if error else 200,
+        )
+
+    @app.get("/maintenance/drill/<drill_id>/download/<int:frame>")
+    def drill_download(drill_id: str, frame: int):
+        try:
+            path = drills.download(drill_id, frame)
+        except DrillError as exc:
+            flash(f"下载失败：{exc}", "error")
+            return redirect(url_for("drill_detail", drill_id=drill_id))
+        return send_file(
+            path,
+            as_attachment=True,
+            download_name=f"recovered-frame-{frame}.sqlite",
+            mimetype="application/vnd.sqlite3",
+        )
+
+    @app.get("/maintenance/drill/<drill_id>/upload/<kind>")
+    def drill_uploaded_file(drill_id: str, kind: str):
+        try:
+            drill = drills.get(drill_id)
+        except DrillError:
+            abort(404)
+        if kind == "main":
+            path, name = drill.main_path, "main.sqlite"
+        elif kind == "wal":
+            path, name = drill.wal_path, "main.sqlite-wal"
+        else:
+            abort(404)
+        if not path.is_file():
+            abort(404)
+        return send_file(
+            path, as_attachment=True, download_name=name,
+            mimetype="application/octet-stream",
+        )
 
     @app.errorhandler(404)
     def not_found(_exc):

@@ -15,6 +15,9 @@ services:
       # read transaction" path.
       WALRECLAIM_SIMULATE_EXPORT_FAILURE: "${WALRECLAIM_SIMULATE_EXPORT_FAILURE:-0}"
       WALRECLAIM_SEED_DEMO: "${WALRECLAIM_SEED_DEMO:-1}"
+      # Recovery drills keep their uploaded copies in an isolated directory
+      # on the same volume; the live database is never touched by a drill.
+      WALRECLAIM_DRILLS: "${WALRECLAIM_DRILLS:-/data/drills}"
     volumes:
       - wal-data:/data
     restart: unless-stopped
